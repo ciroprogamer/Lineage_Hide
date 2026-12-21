@@ -8,10 +8,13 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 CPP_DIR="$ROOT_DIR/module/zygisk/main/cpp"
 CXX="${CXX:-c++}"
 
+# build TEST SOURCE...
 build() {
+  local name="$1"
+  shift
   "$CXX" -std=c++20 -g -O1 -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$CPP_DIR" "$ROOT_DIR/tests/unit/$1_test.cpp" "$CPP_DIR/$1.cpp" -o "$WORK_DIR/$1_test"
+    -I"$CPP_DIR" "$ROOT_DIR/tests/unit/${name}_test.cpp" "${@/#/$CPP_DIR/}" -o "$WORK_DIR/${name}_test"
 }
 
 mkdir "$WORK_DIR/shell"
@@ -21,10 +24,14 @@ if command -v shellcheck >/dev/null; then
   shellcheck -s ksh -S warning "$ROOT_DIR"/module/system/bin/{pm,service}
 fi
 
-build parcel_codec &
-codec_pid=$!
-build fd_alias
-wait "$codec_pid"
+build parcel_codec parcel_codec.cpp &
+pids=($!)
+build cert_scrub cert_scrub.cpp &
+pids+=($!)
+build fd_alias fd_alias.cpp
+for pid in "${pids[@]}"; do wait "$pid"; done
 "$WORK_DIR/parcel_codec_test"
+"$WORK_DIR/cert_scrub_test"
 mkdir "$WORK_DIR/fd_alias"
 "$WORK_DIR/fd_alias_test" "$WORK_DIR/fd_alias"
+echo "All host tests passed."
