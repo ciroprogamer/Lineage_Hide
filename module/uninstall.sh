@@ -2,6 +2,7 @@ MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 
 remove_aliases "$MODDIR/fd_aliases"
+remove_aliases "$MODDIR/clean_copies"
 
 # Puts back FILE if it still is the version the installer wrote.  An OTA or an
 # update of the other module replaced it otherwise, and the backup is outdated.

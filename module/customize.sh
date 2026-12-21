@@ -362,8 +362,13 @@ if [ "$VFS_BACKEND" = "hybrid" ]; then
     fi
 fi
 
+print_msg "* Listing system packages and the ROM's own." "* 正在生成系统应用与 ROM 应用列表。"
+write_package_lists "$MODPATH" || abort_msg "! PackageManager does not answer." "! PackageManager 无响应。"
+print_msg "* ROM packages hidden from apps: $(grep -c . "$MODPATH/hidden_packages.txt")" "* 对应用隐藏的 ROM 软件包：$(grep -c . "$MODPATH/hidden_packages.txt")"
+print_msg "* To let an app see them, add its package name to $STATE_DIR/visible_packages.txt and reboot." "* 如需让某个应用可见，请将其包名写入 $STATE_DIR/visible_packages.txt 并重启。"
+
 print_msg "* Preparing neutral copies of the resource files zygote keeps open." "* 为 zygote 持有的资源文件准备中性副本。"
-zygote_held_files | refresh_aliases "$MODPATH/fd_aliases"
+zygote_held_files | rom_files "$MODPATH/hidden_paths.txt" | refresh_aliases "$MODPATH/fd_aliases"
 
 # backup FILE NEW: keeps the original for uninstall.sh together with the
 # checksum of the version that replaces it.  A file that already is our own
@@ -440,6 +445,3 @@ if pm list packages -e org.lineageos.jelly | grep -qx "package:org.lineageos.jel
     touch "$STATE_DIR/jelly_disabled" # tells uninstall.sh to enable it again
     print_msg "* Disabled the Lineage browser." "* 已禁用lineage浏览器。"
 fi
-
-print_msg "* Exported the system package list to the module root." "* 已导出系统应用列表到模块根目录。"
-pm list packages -s | sed 's/^package://' | sort -u > "$MODPATH/system_packages.txt"

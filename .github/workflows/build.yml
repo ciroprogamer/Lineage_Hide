@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends busybox-static shellcheck
+          sudo apt-get install -y --no-install-recommends busybox-static shellcheck xxd
           bash tests/run.sh
 
       - name: Set up JDK 17
