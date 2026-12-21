@@ -3,17 +3,22 @@ PATH="/system/bin:$PATH"
 
 trap "sleep 0.618" EXIT
 
+# Volume Up confirms.  Volume Down, 30 seconds without an answer and a missing
+# getevent all mean "skip", so an unattended installation never hangs.
 confirm() {
-    getevent -ql | while IFS= read -r line; do
-        case $line in
-            *"KEY_VOLUMEUP"*"DOWN"*)
-                return 0
-            ;;
-            *"KEY_VOLUMEDOWN"*"DOWN"*)
-                return 1
-            ;;
-        esac
-    done
+    timeout 30 getevent -ql 2>/dev/null | {
+        while IFS= read -r line; do
+            case $line in
+                *"KEY_VOLUMEUP"*"DOWN"*)
+                    exit 0
+                ;;
+                *"KEY_VOLUMEDOWN"*"DOWN"*)
+                    exit 1
+                ;;
+            esac
+        done
+        exit 1
+    }
 }
 
 reset_time() {
@@ -139,6 +144,10 @@ case $ARCH in
     ;;
 esac
 
+if [ "$API" -lt 35 ]; then
+    abort_msg "! This module does not support Android versions below 15 (API $API)." "! 此模块不支持 Android 15 (API $API) 以下系统版本。"
+fi
+
 if [ ! -f "/data/adb/ksu/bin/ksu_susfs" ] && [ ! -e "/sys/module/susfs_guard_lkm" ]; then
     abort_msg "! SUSFS is not integrated." "! 未集成SUSFS。"
 fi
@@ -223,10 +232,6 @@ else
             print_msg "W Remote version is older; skipping update." "W 远程版本低于当前版本，跳过更新。"
         fi
     fi
-fi
-
-if [ "$API" -lt 35 ]; then
-    abort_msg "! This module does not support Android versions below 15 (API $API)." "! 此模块不支持 Android 15 (API $API) 以下系统版本。"
 fi
 
 if ! zcat "/proc/config.gz" | grep -qx "CONFIG_KSU_SUSFS_LINEAGE_HIDE=y"; then
@@ -314,7 +319,8 @@ do
     mkdir -p "$MODPATH${so%/*}"
     rm -f "$MODPATH$so"
     if ! "$TMPDIR/python/bin/python" "$TMPDIR/scripts/rename_symbol.py" "$so" -o "$MODPATH$so" --skip-unchanged 2>&1; then
-        rmdir -p "$MODPATH${so%/*}" 2>/dev/null || true
+        rm -f "$MODPATH$so"
+        rmdir "$MODPATH${so%/*}" 2>/dev/null || true
         print_msg "! Failed to patch the target library." "! 定位patch失败。"
         print_msg "? Press Volume Up to view supported code, Volume Down to skip." "? 按音量上前往查看代码支持，音量下跳过。"
         if confirm; then
@@ -327,7 +333,7 @@ do
         continue
     fi
     if [ ! -f "$MODPATH$so" ]; then
-        rmdir -p "$MODPATH${so%/*}" 2>/dev/null || true
+        rmdir "$MODPATH${so%/*}" 2>/dev/null || true
         print_msg "W Target symbol not found; keeping path_loop fallback: $so" "W 未定位到目标符号，保留path_loop方案：$so"
         continue
     fi

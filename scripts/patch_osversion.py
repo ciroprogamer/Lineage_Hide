@@ -268,6 +268,9 @@ def main() -> int:
         return 2
 
     old_value = u32(data, target_off + 2)
+    if old_value == args.value:
+        print(f"already correct: osVersion fallback = {args.value}")
+        return 0
     struct.pack_into("<I", data, target_off + 2, args.value)
     fix_header(data)
 
