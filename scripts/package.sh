@@ -60,7 +60,7 @@ done < <(find "$ROOT_DIR/module" -mindepth 1 -maxdepth 1 -print0)
 
 rm -f "$STAGE/scripts/package.sh" "$STAGE/scripts/verify_stealth.sh"
 mkdir -p "$STAGE/bin" "$STAGE/scripts" "$STAGE/zygisk"
-chmod 0755 "$STAGE/customize.sh" "$STAGE/post-mount.sh" "$STAGE/boot-completed.sh"
+chmod 0755 "$STAGE/customize.sh" "$STAGE/post-fs-data.sh" "$STAGE/post-mount.sh" "$STAGE/boot-completed.sh" "$STAGE/uninstall.sh"
 chmod 0755 "$STAGE/system/bin/pm" "$STAGE/system/bin/service"
 chmod 0755 \
   "$STAGE/bin/curl_arm" "$STAGE/bin/jq_arm" "$STAGE/bin/yq_arm" \
@@ -68,7 +68,10 @@ chmod 0755 \
 
 test -f "$STAGE/module.prop"
 test -f "$STAGE/customize.sh"
+test -f "$STAGE/common.sh"
+test -f "$STAGE/post-fs-data.sh"
 test -f "$STAGE/post-mount.sh"
+test -f "$STAGE/uninstall.sh"
 test -f "$STAGE/boot-completed.sh"
 test -f "$STAGE/system/bin/pm"
 test -f "$STAGE/system/bin/service"
@@ -136,7 +139,10 @@ for required in \
   binary_source.md \
   changelog.md \
   customize.sh \
+  common.sh \
+  post-fs-data.sh \
   post-mount.sh \
+  uninstall.sh \
   boot-completed.sh \
   docs/prop_fixed.md \
   system/bin/pm \

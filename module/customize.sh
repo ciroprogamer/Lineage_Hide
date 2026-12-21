@@ -148,6 +148,9 @@ if [ "$API" -lt 35 ]; then
     abort_msg "! This module does not support Android versions below 15 (API $API)." "! 此模块不支持 Android 15 (API $API) 以下系统版本。"
 fi
 
+extract_verified 'common.sh' "$MODPATH"
+. "$MODPATH/common.sh"
+
 if [ ! -f "/data/adb/ksu/bin/ksu_susfs" ] && [ ! -e "/sys/module/susfs_guard_lkm" ]; then
     abort_msg "! SUSFS is not integrated." "! 未集成SUSFS。"
 fi
@@ -156,14 +159,17 @@ extract_verified "bin/jq_${ARCH_SUFFIX}" "$TMPDIR"
 mv "$TMPDIR/bin/jq_${ARCH_SUFFIX}" "$TMPDIR/bin/jq"
 set_perm "$TMPDIR/bin/jq" 0 0 0700
 
-if ! /data/adb/metamodule/hybrid-mount vfs-doctor 2>&1 | "$TMPDIR/bin/jq" -e '
+VFS_BACKEND=$(vfs_backend)
+if [ "$VFS_BACKEND" = "nomount" ]; then
+    print_msg "* Using NoMount for path redirection." "* 使用 NoMount 进行路径重定向。"
+elif ! /data/adb/metamodule/hybrid-mount vfs-doctor 2>&1 | "$TMPDIR/bin/jq" -e '
     .responds == true and
     .probe_error == null and
     .list_error == null
 ' >/dev/null; then
     link="https://github.com/Hybrid-Mount/meta-hybrid_mount"
     am start -a android.intent.action.VIEW -d "$link" >/dev/null || print_msg "! Failed to open link: $link" "! 跳转失败，链接地址：$link"
-    abort_msg "! VFS is unavailable; installation aborted." "! VFS 不可用，安装终止。"
+    abort_msg "! VFS is unavailable; install Hybrid Mount or NoMount first." "! VFS 不可用，请先安装 Hybrid Mount 或 NoMount。"
 fi
 
 extract_verified 'module.prop' "$MODPATH"
@@ -234,18 +240,20 @@ else
     fi
 fi
 
-if ! zcat "/proc/config.gz" | grep -qx "CONFIG_KSU_SUSFS_LINEAGE_HIDE=y"; then
-    print_msg "? Kernel is unpatched; readlink fd detection is unavailable." "? 未修补内核，无法通过readlink fd检测。"
-    print_msg "? Press Volume Up to open the patch, Volume Down to skip." "? 按音量上前往补丁，音量下跳过。"
-    if confirm; then
-        link="https://github.com/3515615107/Lineage_Hide/blob/main/scripts/kernel_patch/add_sus_lineage_hide.sh"
-        am start -a android.intent.action.VIEW -d "$link" >/dev/null || print_msg "! Failed to open link: $link" "! 跳转失败，链接地址：$link"
-        abort_msg "! Installation aborted." "! 安装终止"
-    fi
-    print_msg "W Skipped." "W 跳过。"
+KERNEL_CONFIG=$(zcat "/proc/config.gz" 2>/dev/null)
+has_kernel_option() {
+    echo "$KERNEL_CONFIG" | grep -qx "$1=y"
+}
+
+if ! has_kernel_option CONFIG_KSU_SUSFS_LINEAGE_HIDE; then
+    print_msg "* Kernel patch add_sus_lineage_hide.sh not detected; the module aliases inherited descriptors itself." "* 未检测到内核补丁 add_sus_lineage_hide.sh；继承的描述符由模块自行处理。"
 fi
 
-if ! zcat "/proc/config.gz" | grep -qx "CONFIG_KSU_SELINUX_HIDE_EXPAND=y"; then
+# Many builds strip KernelSU options from /proc/config.gz, so their absence
+# only proves something when the file lists any of them.
+if ! echo "$KERNEL_CONFIG" | grep -q "^CONFIG_KSU"; then
+    print_msg "W Kernel options are not readable; cannot check for selinux_hide_expand.sh." "W 无法读取内核选项，不能确认 selinux_hide_expand.sh 是否已应用。"
+elif ! has_kernel_option CONFIG_KSU_SELINUX_HIDE_EXPAND; then
     print_msg "? Kernel is unpatched; native aosp_selinux feature detection is unavailable." "? 未修补内核，无法通过原生aosp_selinux特征检测。"
     print_msg "? Press Volume Up to open the patch, Volume Down to skip." "? 按音量上前往补丁，音量下跳过。"
     if confirm; then
@@ -257,11 +265,12 @@ if ! zcat "/proc/config.gz" | grep -qx "CONFIG_KSU_SELINUX_HIDE_EXPAND=y"; then
 fi
 
 print_msg "* Unmounting old module mount points." "* 卸载旧模块挂载点。"
-/data/adb/metamodule/hybrid-mount runtime unload "$MODID"
-(cd "/data/adb/modules/$MODID"
-find apex -type f -exec echo /{} \; | while IFS= read -r line; do
-    /data/adb/metamodule/hybrid-mount vfs rule del "$line"
-done)
+vfs_unload "$MODID"
+if [ -d "/data/adb/modules/$MODID/apex" ]; then
+    (cd "/data/adb/modules/$MODID" && find apex -type f -exec echo /{} \;) | while IFS= read -r line; do
+        vfs_rule_del "$line"
+    done
+fi
 
 print_msg "* Extracting module files." "* 释放模块目录。"
 extract_verified 'system/bin/pm' "$MODPATH"
@@ -270,6 +279,8 @@ extract_verified 'zygisk/arm64-v8a.so' "$MODPATH"
 extract_verified 'zygisk/armeabi-v7a.so' "$MODPATH"
 extract_verified 'boot-completed.sh' "$MODPATH"
 extract_verified 'post-mount.sh' "$MODPATH"
+extract_verified 'post-fs-data.sh' "$MODPATH"
+extract_verified 'uninstall.sh' "$MODPATH"
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 
 print_msg "* Installing command wrappers." "* 命令劫持。"
@@ -329,74 +340,104 @@ do
             abort_msg "! Installation aborted." "! 安装终止。"
         fi
         print_msg "W Skipped." "W 跳过。"
-        print_msg "W Fell back to the path_loop approach." "W 已回退path_loop方案。"
+        print_msg "W The library stays unmodified and visible." "W 该库保持原样且可见。"
         continue
     fi
     if [ ! -f "$MODPATH$so" ]; then
         rmdir "$MODPATH${so%/*}" 2>/dev/null || true
-        print_msg "W Target symbol not found; keeping path_loop fallback: $so" "W 未定位到目标符号，保留path_loop方案：$so"
+        print_msg "* Nothing to scrub: $so" "* 无需处理：$so"
         continue
     fi
-    sed -i "s# \"$so\"##g" "$MODPATH/boot-completed.sh"
 done
 
-print_msg "* Setting VFS mount mode." "* 设置 VFS 挂载方式。"
-extract_verified "bin/yq_${ARCH_SUFFIX}" "$TMPDIR"
-mv "$TMPDIR/bin/yq_${ARCH_SUFFIX}" "$TMPDIR/bin/yq"
-set_perm "$TMPDIR/bin/yq" 0 0 0700
-if ! "$TMPDIR/bin/yq" -p toml -o toml -i \
-    ".rules[\"$MODID\"].default_mode = \"vfs\"" \
-    "/data/adb/hybrid-mount/config.toml" 2>&1; then
-    abort_msg "! Failed to update VFS configuration." "! VFS 配置修改失败。"
+if [ "$VFS_BACKEND" = "hybrid" ]; then
+    print_msg "* Setting VFS mount mode." "* 设置 VFS 挂载方式。"
+    extract_verified "bin/yq_${ARCH_SUFFIX}" "$TMPDIR"
+    mv "$TMPDIR/bin/yq_${ARCH_SUFFIX}" "$TMPDIR/bin/yq"
+    set_perm "$TMPDIR/bin/yq" 0 0 0700
+    if ! "$TMPDIR/bin/yq" -p toml -o toml -i \
+        ".rules[\"$MODID\"].default_mode = \"vfs\"" \
+        "/data/adb/hybrid-mount/config.toml" 2>&1; then
+        abort_msg "! Failed to update VFS configuration." "! VFS 配置修改失败。"
+    fi
 fi
+
+print_msg "* Preparing neutral copies of the resource files zygote keeps open." "* 为 zygote 持有的资源文件准备中性副本。"
+zygote_held_files | refresh_aliases "$MODPATH/fd_aliases"
+
+# backup FILE NEW: keeps the original for uninstall.sh together with the
+# checksum of the version that replaces it.  A file that already is our own
+# version keeps its older backup.
+backup() {
+    local BACKUP="$STATE_DIR/backup$1"
+    mkdir -p "${BACKUP%/*}"
+    if [ ! -f "$BACKUP" ] || [ "$(sha256sum < "$1")" != "$(cat "$BACKUP.patched" 2>/dev/null)" ]; then
+        cp "$1" "$BACKUP" || return 1
+    fi
+    sha256sum < "$2" > "$BACKUP.patched"
+}
 
 print_msg "* Fixing build.prop files." "* 修复 build.prop。"
 model=$(getprop ro.product.model)
-brand=$(getprop ro.product.brand)
-name=$(getprop ro.product.name)
 device=$(sed -n 's/^ro.lineage.device=//p' "/system/build.prop")
 [ -n "$device" ] || device=$(getprop ro.lineage.device)
 [ -n "$device" ] || device=$(getprop ro.product.device)
 release=$(getprop ro.build.version.release)
-id=$(getprop ro.build.id)
-incr=$(getprop ro.build.version.incremental)
-fingerprint="${brand}/${name}/${device}:${release}/${id}/${incr}:user/release-keys"
+# Read the files rather than the properties, which an installed version of this
+# module has already rewritten.  The vendor files are never modified.
+fingerprint=$(
+    for file in "/system/build.prop" "/vendor/build.prop" "/odm/etc/build.prop"; do
+        [ ! -f "$file" ] || sed -n 's/^ro\..*build\.fingerprint=//p' "$file"
+    done | choose_fingerprint "$(generate_fingerprint "$(getprop ro.product.brand)" \
+        "$(getprop ro.product.name)" "$device" "$release" "$(getprop ro.build.id)" \
+        "$(getprop ro.build.version.incremental)")"
+)
+print_msg "* Fingerprint: $fingerprint" "* 指纹：$fingerprint"
+read_only=
 for prop in "/system/build.prop" "/product/etc/build.prop" "/system_ext/etc/build.prop" "/system/system_dlkm/etc/build.prop"; do
     [ -f "$prop" ] || continue
-    mp=$(df "$prop" | awk 'NR==2 {print $6}')
-    if ! /system/bin/mount -o remount,rw "$mp" 2>&1; then
-        print_msg "W Failed to remount read-write." "W $mp: 挂载读写失败。"
-        print_msg "? Failed to fix build.prop properties?" "? build.prop属性修复失败？"
-        print_msg "? Press Volume Up to open the image patching guide, Volume Down to skip." "? 按音量上前往补丁解包镜像刷入，音量下跳过。"
-        if confirm; then
-            link="https://github.com/3515615107/Lineage_Hide/blob/main/docs/prop_fixed.md"
-            am start -a android.intent.action.VIEW -d "$link" >/dev/null || print_msg "! Failed to open link: $link" "! 跳转失败，链接地址：$link"
-            abort_msg "! Installation aborted." "! 安装终止。"
-        fi
-        print_msg "W Skipped." "W 跳过。"
+    normalize_build_prop "$model" "$device" "$fingerprint" < "$prop" > "$TMPDIR/build.prop"
+    # Nothing to change, or the filter failed: leave the partition alone.
+    if [ ! -s "$TMPDIR/build.prop" ] || cmp -s "$TMPDIR/build.prop" "$prop"; then
         continue
     fi
-    sed -i 's/userdebug/user/g' "$prop"
-    sed -E -i "s/^(ro\.product\..*\.model=).*/\1${model}/" "$prop"
-    sed -E -i "s#^([^=]*\.build\.fingerprint=).*#\1${fingerprint}#" "$prop"
-    sed -i "s/^\(ro\.product\.product\.device=\).*/\1$device/" "$prop"
-    restorecon "$prop"
-    reset_time "$prop"
+    mp=$(df "$prop" | awk 'NR==2 {print $6}')
+    if ! /system/bin/mount -o remount,rw "$mp" 2>/dev/null; then
+        read_only="$read_only $prop"
+        continue
+    fi
+    if backup "$prop" "$TMPDIR/build.prop" && replace_file "$TMPDIR/build.prop" "$prop"; then
+        reset_time "$prop"
+    else
+        read_only="$read_only $prop"
+    fi
     /system/bin/mount -o remount,ro "$mp"
 done
+if [ -n "$read_only" ]; then
+    # Expected on images built with EROFS or deduplicated ext4.  The files are
+    # readable by root only; what apps see is covered at boot and in process.
+    print_msg "* Not writable, left unchanged:$read_only" "* 不可写，保持不变：$read_only"
+    print_msg "* The properties are corrected at boot instead.  To patch the images: docs/prop_fixed.md" "* 改为在开机时修正属性。如需修补镜像，参见 docs/prop_fixed.md"
+fi
 
-if [ -f "/data/adb/modules/tricky_store/classes.dex" ]; then
+TEE_DEX="/data/adb/modules/tricky_store/classes.dex"
+if [ -f "$TEE_DEX" ]; then
     print_msg "* TEE OSVersion fix." "* TEE OSVersion 修复。"
     extract_verified "scripts/patch_osversion.py" "$TMPDIR"
     set_perm "$TMPDIR/scripts/patch_osversion.py" 0 0 0600
-    if ! "$TMPDIR/python/bin/python" "$TMPDIR/scripts/patch_osversion.py" "/data/adb/modules/tricky_store/classes.dex" "--value" "$release"0000 "--in-place" 2>&1; then
-        print_msg "W Patch failed." "W patch失败。"
-    else
-        print_msg "* PASS." "* 通过。"
+    rm -f "$TMPDIR/classes.dex"
+    if ! "$TMPDIR/python/bin/python" "$TMPDIR/scripts/patch_osversion.py" "$TEE_DEX" "--value" "$release"0000 "--output" "$TMPDIR/classes.dex" 2>&1; then
+        print_msg "W Not a supported version; left unchanged." "W 不支持的版本，保持不变。"
+    elif [ -f "$TMPDIR/classes.dex" ]; then
+        backup "$TEE_DEX" "$TMPDIR/classes.dex" && replace_file "$TMPDIR/classes.dex" "$TEE_DEX" &&
+            print_msg "* PASS." "* 通过。"
     fi
 fi
 
-if pm disable "org.lineageos.jelly" >/dev/null; then
+if pm list packages -e org.lineageos.jelly | grep -qx "package:org.lineageos.jelly" &&
+    pm disable "org.lineageos.jelly" >/dev/null; then
+    mkdir -p "$STATE_DIR"
+    touch "$STATE_DIR/jelly_disabled" # tells uninstall.sh to enable it again
     print_msg "* Disabled the Lineage browser." "* 已禁用lineage浏览器。"
 fi
 

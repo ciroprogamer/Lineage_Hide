@@ -140,7 +140,10 @@ jobs:
             binary_source.md \
             changelog.md \
             customize.sh \
+            common.sh \
+            post-fs-data.sh \
             post-mount.sh \
+            uninstall.sh \
             boot-completed.sh \
             docs/prop_fixed.md \
             system/bin/pm \
