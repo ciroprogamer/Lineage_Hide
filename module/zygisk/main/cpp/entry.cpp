@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 
 namespace {
@@ -18,8 +19,11 @@ namespace {
 // components live below that.  Every third-party application process is
 // injected, so the module needs no target list or configuration file.
 constexpr jint kAppUidStart = 10000;
+// Every Android user owns a block of 100000 uids; com.android.phone is 1001 for
+// the owner but 1001001 in a work profile.
+constexpr jint kUidsPerUser = 100000;
 
-// Written at boot by service.sh: one system package per line.  When the list
+// Written at boot by boot-completed.sh: one system package per line.  When the list
 // is present it is authoritative, so only third-party apps are injected.
 // Prefer the module-directory fd supplied by Zygisk; keep a path fallback for
 // unusual Zygisk implementations where getModuleDir() is unavailable.
@@ -46,9 +50,23 @@ std::string jstr_to_str(JNIEnv *env, jstring value) {
     }
 }
 
-std::string package_from_process_name(const std::string &name) {
-    const std::size_t colon = name.find(':');
-    return colon == std::string::npos ? name : name.substr(0, colon);
+// The data directory names the package.  The process name does not: components
+// may run under any android:process value ("com.google.process.gapps" belongs to
+// Play services), so an app could otherwise opt out of the module by naming a
+// process after a system package.
+std::string resolve_package(JNIEnv *env, const zygisk::AppSpecializeArgs *args,
+                            const std::string &process_name) {
+    const std::string data_dir = jstr_to_str(env, args->app_data_dir);
+    const std::size_t slash = data_dir.rfind('/');
+    if (slash != std::string::npos && slash + 1 < data_dir.size()) return data_dir.substr(slash + 1);
+
+    // Isolated processes have no data directory.
+    std::string name = process_name.substr(0, process_name.find(':'));
+    constexpr std::string_view kAppZygoteSuffix = "_zygote";
+    if (name.size() > kAppZygoteSuffix.size() && name.ends_with(kAppZygoteSuffix)) {
+        name.resize(name.size() - kAppZygoteSuffix.size());
+    }
+    return name;
 }
 
 // Safety boundary for the boot window before service.sh has written the
@@ -75,20 +93,25 @@ bool is_fallback_system_component(const std::string &package) {
     return false;
 }
 
-FILE *open_system_package_list(zygisk::Api *api) {
+int open_module_file(zygisk::Api *api, const char *name) {
     int file_fd = -1;
     const int dir_fd = api ? api->getModuleDir() : -1;
     if (dir_fd >= 0) {
-        file_fd = openat(dir_fd, kSystemPackageListName, O_RDONLY | O_CLOEXEC);
+        file_fd = openat(dir_fd, name, O_RDONLY | O_CLOEXEC);
         close(dir_fd);
     }
     if (file_fd < 0) {
         const int fallback_dir = open(kFallbackModuleDir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (fallback_dir >= 0) {
-            file_fd = openat(fallback_dir, kSystemPackageListName, O_RDONLY | O_CLOEXEC);
+            file_fd = openat(fallback_dir, name, O_RDONLY | O_CLOEXEC);
             close(fallback_dir);
         }
     }
+    return file_fd;
+}
+
+FILE *open_system_package_list(zygisk::Api *api) {
+    const int file_fd = open_module_file(api, kSystemPackageListName);
     if (file_fd < 0) return nullptr;
     FILE *fp = fdopen(file_fd, "r");
     if (!fp) close(file_fd);
@@ -133,7 +156,7 @@ public:
         g_process_name.fill('\0');
         if (!args) return;
 
-        if (args->uid < kAppUidStart) {
+        if (args->uid % kUidsPerUser < kAppUidStart) {
             if (api_) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
         }
@@ -146,7 +169,8 @@ public:
             std::memcpy(g_process_name.data(), process_name.data(), count);
             g_process_name[count] = '\0';
         }
-        if (is_system_package(api_, package_from_process_name(process_name))) {
+        const bool hidden = !is_system_package(api_, resolve_package(env_, args, process_name));
+        if (!hidden) {
             if (api_) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
         }
