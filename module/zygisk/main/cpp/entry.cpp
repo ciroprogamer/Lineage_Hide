@@ -1,9 +1,11 @@
 #include "binder_hook.h"
 #include "build_fields.h"
+#include "environment.h"
 #include "fd_alias.h"
 #include "log.h"
 #include "reflection_filter.h"
 #include "resource_hook.h"
+#include "rom_packages.h"
 #include "service_cache.h"
 #include "zygisk.hpp"
 
@@ -30,6 +32,10 @@ constexpr jint kUidsPerUser = 100000;
 // Prefer the module-directory fd supplied by Zygisk; keep a path fallback for
 // unusual Zygisk implementations where getModuleDir() is unavailable.
 constexpr const char *kSystemPackageListName = "system_packages.txt";
+// Written with the list above: the system packages that only a ROM has, and
+// where they are installed.
+constexpr const char *kHiddenPackageListName = "hidden_packages.txt";
+constexpr const char *kHiddenPathListName = "hidden_paths.txt";
 // Written by the boot scripts; see fd_alias.h.
 constexpr const char *kFdAliasMapName = "fd_aliases";
 constexpr const char *kFallbackModuleDir = "/data/adb/modules/lineage_hide";
@@ -193,6 +199,12 @@ public:
         g_enabled_for_process = true;
         if (api_) api_->setOption(zygisk::Option::FORCE_DENYLIST_UNMOUNT);
         log_attach(api_);
+        try {
+            load_hidden_packages(open_module_file(api_, kHiddenPackageListName));
+            load_hidden_paths(open_module_file(api_, kHiddenPathListName));
+        } catch (...) {
+            log_error("hidden package list unavailable");
+        }
         // The Zygisk API is guaranteed to be live in preAppSpecialize.  Hook
         // the boot-class native methods here, before post-specialization API
         // calls become implementation-defined.
@@ -212,6 +224,12 @@ public:
         } catch (...) {
             log_error("field hook setup failed; LINEAGE_APK_PATH stays visible");
         }
+        try {
+            install_class_hooks(env_, api_);
+        } catch (...) {
+            log_error("class hook setup failed; ROM classes stay visible");
+        }
+        scrub_environment();
         try {
             sync_build_fields(env_);
         } catch (...) {

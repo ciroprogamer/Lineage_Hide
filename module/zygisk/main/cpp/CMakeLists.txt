@@ -15,6 +15,9 @@ add_library(lineage_hide SHARED
     fd_alias.cpp
     build_fields.cpp
     cert_scrub.cpp
+    environment.cpp
+    package_filter.cpp
+    rom_packages.cpp
 )
 
 target_include_directories(lineage_hide PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
