@@ -10,7 +10,8 @@
   - 隐藏模块自身的 `zygisk/arm64-v8a.so`、`zygisk/armeabi-v7a.so` 与 Zygisk Next 库；
   - 清理名称或值中含 `lineage`/`Lineage` 的系统属性；
   - 若 SUSFS 为 LKM（`/sys/module/susfs_guard_lkm`），路径/映射注册写入 `/proc/susfs_path` 与 `/proc/susfs_map`；
-  - 成功改写符号的 `libstagefright.so` 由 `customize.sh` 从该列表中移除并保持可见，安装阶段用 `scripts/rename_symbol.py` 改写其检测符号。
+  - zygote 持有的文件只有在描述符副本生效后才会隐藏，避免 App Zygote 崩溃；
+  - `libstagefright.so` 始终保持可见，安装阶段用 `scripts/rename_symbol.py` 改写其检测符号。
 - **属性伪装**：`ro.boot.flash.locked=1`、`ro.boot.verifiedbootstate=green`、`ro.boot.vbmeta.device_state=locked`、`ro.debuggable=0`、`ro.build.type=user` 等。
 
 ## Kernel patches / 内核补丁

@@ -1,5 +1,31 @@
 # Changelog / 更新日志
 
+## Unreleased / 未发布
+
+### English
+
+- Fixed a crash of apps that read the service list through Binder, and `hasSystemFeature` still reporting some LineageOS features. Hidden entries are now removed instead of being replaced by placeholders.
+- Fixed apps with an App Zygote crashing while overlay or platform resource APKs are hidden (#3). The files that apps inherit from zygote are now replaced by neutrally named copies, without a kernel patch.
+- Also hidden: ROM permissions, the `lineagesettings` provider and outdated `Build` fields.
+- System apps are recognized by package instead of process name, so custom-named processes of Google Play services are no longer hooked.
+- NoMount is supported as an alternative to Hybrid Mount.
+- The vendor fingerprint shipped with the ROM is kept; build id and incremental now match it.
+- `service call` no longer runs twice for root, and root sees the unmodified output.
+- `libstagefright.so` is never hidden, not even when patching fails.
+- The installer no longer waits forever for a volume key. Removing the module restores the files it changed.
+
+### 中文
+
+- 修复通过 Binder 读取服务列表的应用崩溃，以及 `hasSystemFeature` 仍报告部分 LineageOS feature 的问题；隐藏的条目现在直接移除，不再使用占位串。
+- 修复隐藏 overlay 或平台资源 APK 时，使用 App Zygote 的应用崩溃的问题（#3）；应用从 zygote 继承的文件会换成中性名称的副本，无需内核补丁。
+- 新增隐藏 ROM 权限、`lineagesettings` 提供者，并更新过期的 `Build` 字段。
+- 按包名而非进程名识别系统应用，不再注入 Google Play 服务的自定义名称进程。
+- 支持以 NoMount 代替 Hybrid Mount。
+- 保留 ROM 自带的原厂指纹，build id 与 incremental 与其保持一致。
+- root 执行 `service call` 不再重复运行，并可看到未修改的输出。
+- 无论改写是否成功，都不会隐藏 `libstagefright.so`。
+- 安装器不再无限等待音量键；卸载模块时恢复被修改的文件。
+
 ## 3.2
 
 ### English
