@@ -30,6 +30,7 @@ bool g_jni_hook_installed = false;
 
 constexpr const char *kIServiceManager = "android.os.IServiceManager";
 constexpr const char *kIPackageManager = "android.content.pm.IPackageManager";
+constexpr const char *kIPermissionManager = "android.permission.IPermissionManager";
 constexpr const char *kIActivityManager = "android.app.IActivityManager";
 
 using NamePredicate = parcel_codec::NamePredicate;
@@ -70,10 +71,16 @@ std::array g_rules = {
          0},
     Rule{kIPackageManager, "getSystemAvailableFeatures", Action::kFilterReply, hide_feature, false,
          parcel_codec::filter_feature_list, 0},
+    Rule{kIPackageManager, "resolveContentProvider", Action::kRewriteName, hide_authority, false,
+         nullptr, 0},
+    Rule{kIPermissionManager, "getPermissionInfo", Action::kRewriteName, hide_permission, false,
+         nullptr, 0},
     Rule{kIActivityManager, "broadcastIntent", Action::kScanRequest, hide_broadcast_action, false,
          nullptr, 0},
     Rule{kIActivityManager, "broadcastIntentWithFeature", Action::kScanRequest,
          hide_broadcast_action, false, nullptr, 0},
+    Rule{kIActivityManager, "getContentProvider", Action::kScanRequest, hide_authority, false,
+         nullptr, 0},
 };
 
 struct ParcelMethods {
@@ -530,8 +537,9 @@ jobject filtered_name_request(JNIEnv *env, jobject parcel, jint name_position,
 }
 
 // Some requests carry the name behind a Binder object and optional strings, so
-// its offset is not fixed.  Broadcasts embed the Intent action, a
-// length-prefixed string (UTF-8 on newer releases, UTF-16 before that).
+// its offset is not fixed.  Provider lookups put the authority after the
+// calling package.  Broadcasts embed the Intent action, a length-prefixed
+// string (UTF-8 on newer releases, UTF-16 before that).
 // ActivityManager rejects lineage* protected actions from apps, so scan a
 // bounded prefix of a private copy and replace any hidden name with an
 // equal-length placeholder; the broadcast is then accepted as an ordinary,
