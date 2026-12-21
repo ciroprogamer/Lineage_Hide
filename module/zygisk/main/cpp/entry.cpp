@@ -1,4 +1,5 @@
 #include "binder_hook.h"
+#include "fd_alias.h"
 #include "log.h"
 #include "reflection_filter.h"
 #include "resource_hook.h"
@@ -28,6 +29,8 @@ constexpr jint kUidsPerUser = 100000;
 // Prefer the module-directory fd supplied by Zygisk; keep a path fallback for
 // unusual Zygisk implementations where getModuleDir() is unavailable.
 constexpr const char *kSystemPackageListName = "system_packages.txt";
+// Written by the boot scripts; see fd_alias.h.
+constexpr const char *kFdAliasMapName = "fd_aliases";
 constexpr const char *kFallbackModuleDir = "/data/adb/modules/lineage_hide";
 
 std::array<char, 256> g_process_name{};
@@ -170,6 +173,17 @@ public:
             g_process_name[count] = '\0';
         }
         const bool hidden = !is_system_package(api_, resolve_package(env_, args, process_name));
+        // App Zygotes of system packages (a preinstalled Chrome, for example)
+        // reopen the inherited descriptors as well and would crash the same way.
+        const bool child_zygote = args->is_child_zygote && *args->is_child_zygote;
+        int aliased = 0;
+        if (hidden || child_zygote) {
+            try {
+                aliased = alias_inherited_fds(open_module_file(api_, kFdAliasMapName));
+            } catch (...) {
+                // Out of memory; the inherited descriptors stay as they are.
+            }
+        }
         if (!hidden) {
             if (api_) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
@@ -197,7 +211,8 @@ public:
         } catch (...) {
             log_error("field hook setup failed; LINEAGE_APK_PATH stays visible");
         }
-        log_info("enabled uid=%d process=%s", args->uid, g_process_name.data());
+        log_info("enabled uid=%d process=%s aliased_fds=%d", args->uid, g_process_name.data(),
+                 aliased);
         // Close the companion socket before returning from preAppSpecialize;
         // Zygisk Next flags every connectCompanion() fd that survives the
         // callback as a module FD-leak issue.
