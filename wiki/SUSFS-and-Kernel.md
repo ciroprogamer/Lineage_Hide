@@ -5,7 +5,9 @@
 - **BakaSU**：建议使用 BakaSU `main` 分支集成内核以获得最大兼容性支持。
 - **Zygisk Next**：`Denylist Policy = Unmount Only`、关闭 `Use anonymous memory`、开启 `Use Zygisk Next linker`。
 - **SUSFS**：`boot-completed.sh` 在启动完成阶段调用 `ksu_susfs`：
-  - 用 `add_sus_path_loop` 隐藏带 `*lineage*` / `*gapps*` 的路径，以及 `addon.d`、LineageOS 更新目录、SELinux 策略文件、`sqlite3`、`/data/storage_area`、`/data/ssh` 等路径；
+  - 先用 `set_sus_path_uid_filter` 放行系统软件包（Google Play 服务与 Play 商店除外）和 `/data/adb/lineage_hide/visible_packages.txt` 中的应用；
+  - 用 `add_sus_path_loop` 隐藏 ROM 软件包目录、以 ROM 命名的路径，以及 `addon.d`、LineageOS 更新目录、`sqlite3`、`/data/ssh` 等路径；
+  - 用 `add_open_redirect` 把提到 ROM 的公共文件重定向到中性副本；
   - 用 `add_sus_map` 隐藏文件映射与 idmap；
   - 隐藏模块自身的 `zygisk/arm64-v8a.so`、`zygisk/armeabi-v7a.so` 与 Zygisk Next 库；
   - 清理名称或值中含 `lineage`/`Lineage` 的系统属性；
@@ -22,7 +24,7 @@
    - 清理 `scripts/setlocalversion` 的 `-dirty` 后缀；
    - 支持 `--check` / `--revert`，幂等。
 2. **`scripts/kernel_patch/selinux_hide_expand.sh`**
-   - 加固 KernelSU/BakaSU `selinux_hide`：拦截 `adbroot`、`su`、`magisk`、`ksu`、`lsposed_file`、`xposed_*`、`zygisk_*` 等特权上下文探针；
+   - 加固 KernelSU/BakaSU `selinux_hide`：拦截 `adbroot`、`su`、`magisk`、`ksu`、`lsposed_file`、`xposed_*`、`zygisk_*` 等特权上下文探针，以及 LineageOS 自有的 SELinux 类型；
    - 添加 KernelSU Kconfig 开关 `CONFIG_KSU_SELINUX_HIDE_EXPAND`（默认 y）；
    - 覆盖 `/sys/fs/selinux/context`、`/sys/fs/selinux/access`、`/proc/self/attr/current` 以及 App Zygote `NETLINK_SELINUX` socket `security.selinux` setxattr 探针；
    - 支持 `--check` / `--revert`，幂等。

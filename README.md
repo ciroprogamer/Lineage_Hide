@@ -205,6 +205,12 @@ compatibility note above for the recommended Zygisk Next build.
 | ServiceManager services | `BinderProxy.transactNative` JNI hook; enumeration and debug replies are replaced by a filtered copy, direct app lookups are rewritten in a private request copy. Keywords: `lineage`, `crdroid`, `aospa`, `pixelexperience`, `omnirom`, `protonaosp`, plus the exact name `profile` |
 | Resource package | AssetManager name/ID lookups treat `lineageos.platform` (resource package id `0x3f`) as absent |
 | System features | `hasSystemFeature` requests are rewritten and every `org.lineageos.*` entry is removed from the feature list |
+| Installed packages | the ROM's packages are missing from the replies of PackageManager, LauncherApps, AppWidget, input method, spell checker, accessibility, device idle, backup and WebView services. Requests that name one are rewritten, so the server answers as for an unknown package. Overlay paths and ROM permissions are removed from the packages that stay visible |
+| Signing certificate | certificates with a ROM as their subject are replaced by a well-formed one of the device manufacturer with another key and digest |
+| Framework resources and classes | strings and asset paths that name the ROM's apps, `android.adbroot.*`, and the ROM's jar in `SYSTEMSERVERCLASSPATH` |
+| Files | SUSFS hides them from ordinary apps; files that stock builds have, too, are redirected to a neutral copy of the same size |
+| Commands | `cmd`, `dumpsys`, `pm` and `service` leave out ROM names |
+| Property index | `/dev/__properties__/property_info` no longer lists `ro.lineage.*` and `custom_version_prop` |
 | Permissions and settings provider | `getPermissionInfo` for ROM permissions, and `resolveContentProvider`/`getContentProvider` for `lineagesettings`, behave as on a device without them |
 | Inherited descriptors | ROM-named APKs that zygote keeps open are replaced by neutrally named copies |
 | `android.os.Build` | fields that zygote cached before the properties were corrected are updated |
@@ -214,12 +220,28 @@ compatibility note above for the recommended Zygisk Next build.
 All in-process channels are always on, process-local and never write into Binder
 reply buffers.  Replaced request names keep their length.
 
+The packages are determined at boot and stored in `hidden_packages.txt` in the
+module directory.  Only system packages can be on that list, so an app that a
+user installed is never hidden because of its name.
+
+### What remains visible
+
+- A detector's own native code can talk to the Binder driver directly and read
+  the unfiltered package list.  An additional filter in `system_server`, such as
+  HMA-OSS, covers that.
+- The APKs of AOSP components are signed by the ROM.  They must stay readable, so
+  an app that parses `framework-res.apk` or `framework.jar` itself still finds
+  the certificate or ROM-only strings.
+- SELinux types such as `adbroot` can be queried from an App Zygote.  Only the
+  [kernel patch](#kernelsu-selinux_hide-hardening) can deny them.
+- AOSP apps that a stock Pixel does not have, and the absence of Google's own.
+
 ## Injection scope
 
 There is no configuration.  The module injects a process when:
 
 1. its uid is an application uid (`>= 10000`), and
-2. its package is not a system package.
+2. its package is neither a system package nor the current launcher.
 
 `boot-completed.sh` refreshes the list of system packages on every boot
 (`/data/adb/modules/lineage_hide/system_packages.txt`, generated from
@@ -230,8 +252,13 @@ protects SystemUI, Settings, the permission controller, core providers, core
 services and `org.lineageos.*` apps.  `FORCE_DENYLIST_UNMOUNT` is always
 requested.
 
-To exclude an app until the next reboot, add its package to
-`system_packages.txt`.
+To let an app see the ROM, for example an alternative launcher or a backup
+tool, add its package name to `/data/adb/lineage_hide/visible_packages.txt`, one
+per line, and reboot.  The file survives module updates.
+
+SUSFS exempts the same packages from path hiding, except Google Play services,
+the Google services framework and the Play Store: they check the integrity of
+the device and must not see what this or another module hides.
 
 ## Installation and boot integration
 
@@ -245,11 +272,13 @@ rewrites the four `build.prop` files, optionally patches Tricky Store's
 `system_packages.txt`.  `post-fs-data.sh` checks the aliases before zygote
 starts, and `boot-completed.sh` handles the runtime state:
 
-1. overrides `pm`: the module ships `system/bin/pm`, which forwards calls to
-   `cmd package` and, for application processes, drops the lines that name a
-   custom ROM;
-2. overrides `service`: for application processes ROM services are dropped from
-   `service list`, and `check`/`call` treat them as missing.  Everything else
+1. with NoMount, `post-mount.sh` replaces `cmd`, `dumpsys` and `service` for
+   the UIDs of ordinary apps only (`pm` is a script that runs `cmd`).  Lines
+   that name a custom ROM are dropped, and a hidden package or service gives
+   the error of one that does not exist.  Hybrid Mount has no UID rules; there
+   `pm` and `service` are replaced globally and `cmd` is not covered;
+2. for application processes ROM services are dropped from `service list`, and
+   `check`/`call` treat them as missing.  Everything else
    reaches the original binary unchanged.  On a OnePlus 8T
    (`ro.product.model=KB2000`) `service list` returns a fixed 392-entry list;
 3. waits for CE storage (`sys.user.0.ce_available`) and spoofs
@@ -266,18 +295,23 @@ starts, and `boot-completed.sh` handles the runtime state:
    `ro.product.product.device` and `ro.vendor.build.security_patch`, makes the
    build id and incremental agree with the fingerprint, and deletes properties
    whose name contains `lineage`/`Lineage` or scrubs the value.  A property that
-   already has the right value is not written;
-5. enables the SUSFS registrations by walking `/data/resource-cache`,
-   `/system`, `/system_ext`, `/vendor` and `/product` for `*lineage*` and
-   `*gapps*` entries and registering them with `ksu_susfs add_sus_path_loop`
-   (`add_sus_map` for regular files), then registers `addon.d`, the LineageOS
-   update directory, SELinux policy files, `sqlite3`, `/data/storage_area`,
-   `/data/ssh`, the module's native libraries and the Zygisk libraries; the
-   LKM fallback writes to `/proc/susfs_path` and `/proc/susfs_map`.  Files that
-   zygote holds open are hidden only when a running process proves that the
-   aliases are in use.  `libstagefright.so` is never hidden: system libraries
-   link against it, and hiding it breaks streaming media and keeps
-   `app_process`, and with it Termux:X11, from starting;
+   already has the right value is not written.  Afterwards the areas are rebuilt,
+   because a deletion leaves a gap, and the names are replaced in the property
+   index;
+5. sets the SUSFS UID filter to the packages described above and hides, for
+   everyone else, the directories of the ROM's packages, everything below the
+   system partitions and `/data/resource-cache` that is named after the ROM, and
+   configuration files that only a ROM has.  Files that a stock build has, too,
+   are redirected (`add_open_redirect`) to a copy in `/data/resource-cache` with
+   neutral names.  Also hidden are `addon.d`, the LineageOS update directory,
+   `sqlite3`, `/data/ssh`, the module's native libraries and the Zygisk
+   libraries; the LKM fallback writes to `/proc/susfs_path` and
+   `/proc/susfs_map`.  Without a UID filter the package directories stay
+   visible, because the ROM's own apps would break.  Files that zygote holds
+   open are hidden only when a running process proves that the aliases are in
+   use.  `libstagefright.so` is never hidden: system libraries link against it,
+   and hiding it breaks streaming media and keeps `app_process`, and with it
+   Termux:X11, from starting;
 6. `post-mount.sh` registers every patched file under the module's `apex/`
    tree with Hybrid Mount (`vfs rule add`) or NoMount (`nm rule add`).
 
@@ -305,7 +339,7 @@ When SUSFS is provided as a kernel module (LKM), path/map registration uses
 > partition cannot be remounted read-write, the runtime property spoofing in
 > `boot-completed.sh` still covers the values applications read.
 
-The `pm` and `service` wrappers only filter output for application processes
+The command wrappers only filter output for application processes
 (uid >= 10000, also in other user profiles); root/shell still sees the original output.  The boot steps are
 written to be repeatable; the installer is also safe to run again.  Unlike the
 in-process hooks, the property rewrites and SUSFS registrations are global.
@@ -360,7 +394,8 @@ to `kernel/feature/selinux_hide/selinux_hide_auto.c` so the fallbacks return
 Blocked contexts cover `ksu`/`ksu_file`, `magisk`/`magisk_file`,
 `lsposed_file`, `droidspacesd`, `msd_app`/`msd_daemon`,
 `xposed_data`/`xposed_file`, `adbroot`, `zygisk_file`, `yukizygisk_file` and
-`kp`.  These probes are used by environment detectors to confirm
+`kp`, and every type whose name contains `lineage`, `livedisplay` or `adbroot`,
+as well as `custom_version_prop`.  These probes are used by environment detectors to confirm
 privileged domains (`su`, `adbroot`, root-hiding frameworks) behind the
 sanitized policy; refusing them keeps the answer negative no matter which
 policy the kernel really runs.  Root and shell processes are not affected.
@@ -419,8 +454,13 @@ Quick checks; the detailed checklist is in
   `NoSuchFieldException`.
 - In a system app (Settings, SystemUI, `org.lineageos.*`) all of the above must
   still be visible, since those processes are never injected.
-- `pm list packages` in a third-party app shows no `lineage` entries, while
-  root/shell still sees the original output;
+- `pm list packages`, `cmd package list packages`, `cmd -l` and `dumpsys -l` in
+  a third-party app show no `lineage` entries, while root/shell still sees the
+  original output;
+- `getPackageInfo("android", GET_SIGNING_CERTIFICATES)` in a third-party app
+  returns a certificate that does not name LineageOS;
+- the ROM's own apps (Aperture, Etar, Updater) start normally and keep their
+  icons in the launcher;
 - `service list` contains no ROM-named services (on KB2000 it returns the
   static 392-entry list), and root/shell still sees the original output.
   `getprop ro.boot.flash.locked` is `1`, `ro.boot.verifiedbootstate` is
@@ -453,7 +493,9 @@ Quick checks; the detailed checklist is in
   into the binder buffer; rewriting it in place caused `Parcel::writeInt32`
   SIGSEGV in several apps, and in 3.2 still did for `listServices`.  A reply
   is marshalled, filtered and written to a parcel of our own; broadcasts and
-  lookups are rewritten in private request copies.
+  lookups are rewritten in private request copies.  Package replies are read
+  with the framework's own classes and written back only after
+  `setDataSize(0)`, which releases the binder buffer.
 - **Never close fds owned by the resource system.** The overlay/platform-res
   fds inherited from zygote belong to `ZipArchive`; an external `close()`
   triggers fdsan and SIGABRT.  `dup3()` onto the same number keeps the owner.
@@ -491,9 +533,14 @@ Quick checks; the detailed checklist is in
   application uid, so it must execute the original with that uid; the copy cannot
   be hidden from the same uid.  Its name is random per installation, but an app
   can read it from the wrapper.  Treat it as residual, not as a secret.
-- **`cmd` is not wrapped.** `cmd -l` and `cmd package list features` run in their
-  own process, outside the Zygisk hooks, and still show ROM names.  Too much of
-  the system depends on `cmd` to replace it.
+- **Replace `cmd` for apps only.** Too much of the system depends on `cmd` to
+  replace it globally, but its output bypasses the Zygisk hooks because it runs
+  in a process of its own.  NoMount rules limited to UIDs solve both.
+- **Set the SUSFS filter before hiding package directories.** SUSFS hides a path
+  from every application UID, the ROM's own apps and the launcher included.
+- **Never hide a file that zygote holds open without an alias.** That is every
+  static overlay of the framework, not only those with `lineage` in their name.
+  One missing file stops every App Zygote, for example that of Firefox.
 - **Bundled helpers stay offline.** `curl`, `jq`, `yq` and Python are shipped in
   the module ZIP for both ARM variants (`_arm` / `_arm64`), and the installer
   picks the pair matching `$ARCH`, so installation and patching work without
@@ -509,12 +556,13 @@ module/                      Magisk/KernelSU module source
   module.prop                module identity (id=lineage_hide)
   build.gradle.kts           Gradle build; points to zygisk/main/cpp
   customize.sh               installer (checks, VFS setup, wrappers, build.prop, stagefright, Tricky Store)
-  common.sh                  functions shared by the scripts (VFS backend, fingerprint, descriptor aliases)
+  common.sh                  functions shared by the scripts (VFS backend, fingerprint, aliases, ROM files)
   post-fs-data.sh            checks the descriptor aliases before zygote starts
-  post-mount.sh              post-mount hook: registers APEX libstagefright copies as VFS rules
+  post-mount.sh              post-mount hook: command wrappers per UID, APEX libstagefright copies
   uninstall.sh               restores build.prop, Tricky Store and the browser
   boot-completed.sh          boot-completed stage: property spoofing + ksu_susfs path/map registration
-  system/bin/pm              pm wrapper (application output scrubbing)
+  apps/cmd                   wrapper for cmd and dumpsys, seen by ordinary apps only (NoMount)
+  system/bin/pm              pm wrapper (Hybrid Mount)
   system/bin/service         service wrapper (OnePlus 8T static list + output scrubbing)
   bin/{curl,jq,yq}_{arm,arm64}  bundled ARM/ARM64 helper binaries for the installer
   python_arm/                bundled portable Python 3.14 runtime (32-bit ARM)
@@ -525,14 +573,18 @@ module/                      Magisk/KernelSU module source
       entry.cpp              injection decision (uid + system package list) and specialization entry
       binder_hook.{h,cpp}    BinderProxy JNI hook and the table of filtered transactions
       parcel_codec.{h,cpp}   filtering of marshalled replies
+      package_filter.{h,cpp} packages, components and certificates in replies
+      rom_packages.{h,cpp}   the lists of hidden packages and paths
+      cert_scrub.{h,cpp}     certificates that name the ROM
+      environment.{h,cpp}    environment variables
       fd_alias.{h,cpp}       aliases for inherited descriptors
       build_fields.{h,cpp}   android.os.Build fields
       service_filter.{h,cpp} service name matching
       service_cache.{h,cpp}  sCache cleanup
-      resource_hook.{h,cpp}  resource package hiding
+      resource_hook.{h,cpp}  resource package, asset path and framework string hiding
       feature_filter.{h,cpp} system features
       broadcast_filter.{h,cpp} protected broadcasts
-      reflection_filter.{h,cpp} LINEAGE_APK_PATH reflection
+      reflection_filter.{h,cpp} LINEAGE_APK_PATH reflection and ROM classes
       log.{h,cpp}            logging (root companion -> module root, no logcat)
   docs -> ../docs            symlink to repository docs
   scripts -> ../scripts      symlink to repository scripts

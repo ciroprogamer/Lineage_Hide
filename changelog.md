@@ -7,6 +7,11 @@
 - Fixed a crash of apps that read the service list through Binder, and `hasSystemFeature` still reporting some LineageOS features. Hidden entries are now removed instead of being replaced by placeholders.
 - Fixed apps with an App Zygote crashing while overlay or platform resource APKs are hidden (#3). The files that apps inherit from zygote are now replaced by neutrally named copies, without a kernel patch.
 - Also hidden: ROM permissions, the `lineagesettings` provider and outdated `Build` fields.
+- The ROM's preinstalled apps, its signing certificate, its classes and its files are hidden from ordinary apps. The ROM's own apps and the launcher still see them; more apps can be allowed in `/data/adb/lineage_hide/visible_packages.txt`.
+- `cmd` and `dumpsys` no longer show ROM names to apps (needs NoMount). The system and root keep the original commands.
+- Deleting properties no longer leaves gaps, and the property index does not name the ROM any more.
+- The kernel patch `selinux_hide_expand.sh` also denies the SELinux types of LineageOS.
+- `/data/storage_area` is part of Android 16 and is not hidden any more.
 - System apps are recognized by package instead of process name, so custom-named processes of Google Play services are no longer hooked.
 - NoMount is supported as an alternative to Hybrid Mount.
 - The vendor fingerprint shipped with the ROM is kept; build id and incremental now match it.
@@ -19,6 +24,11 @@
 - 修复通过 Binder 读取服务列表的应用崩溃，以及 `hasSystemFeature` 仍报告部分 LineageOS feature 的问题；隐藏的条目现在直接移除，不再使用占位串。
 - 修复隐藏 overlay 或平台资源 APK 时，使用 App Zygote 的应用崩溃的问题（#3）；应用从 zygote 继承的文件会换成中性名称的副本，无需内核补丁。
 - 新增隐藏 ROM 权限、`lineagesettings` 提供者，并更新过期的 `Build` 字段。
+- 对普通应用隐藏 ROM 自带应用、签名证书、类与文件；ROM 自带应用与桌面仍可正常访问，其他应用可在 `/data/adb/lineage_hide/visible_packages.txt` 中放行。
+- `cmd` 与 `dumpsys` 不再向应用显示 ROM 名称（需要 NoMount），系统与 root 仍使用原始命令。
+- 删除属性不再留下空洞，属性索引中也不再出现 ROM 名称。
+- 内核补丁 `selinux_hide_expand.sh` 新增拒绝 LineageOS 自有的 SELinux 类型。
+- `/data/storage_area` 属于 Android 16 自身，不再隐藏。
 - 按包名而非进程名识别系统应用，不再注入 Google Play 服务的自定义名称进程。
 - 支持以 NoMount 代替 Hybrid Mount。
 - 保留 ROM 自带的原厂指纹，build id 与 incremental 与其保持一致。
