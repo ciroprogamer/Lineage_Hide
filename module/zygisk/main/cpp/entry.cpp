@@ -1,4 +1,5 @@
 #include "binder_hook.h"
+#include "build_fields.h"
 #include "fd_alias.h"
 #include "log.h"
 #include "reflection_filter.h"
@@ -210,6 +211,11 @@ public:
             install_field_hooks(env_, api_);
         } catch (...) {
             log_error("field hook setup failed; LINEAGE_APK_PATH stays visible");
+        }
+        try {
+            sync_build_fields(env_);
+        } catch (...) {
+            log_error("Build fields keep their boot-time values");
         }
         log_info("enabled uid=%d process=%s aliased_fds=%d", args->uid, g_process_name.data(),
                  aliased);

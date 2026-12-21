@@ -13,6 +13,7 @@ add_library(lineage_hide SHARED
     log.cpp
     parcel_codec.cpp
     fd_alias.cpp
+    build_fields.cpp
 )
 
 target_include_directories(lineage_hide PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
