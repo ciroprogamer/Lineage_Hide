@@ -14,6 +14,13 @@ build() {
     -I"$CPP_DIR" "$ROOT_DIR/tests/unit/$1_test.cpp" "$CPP_DIR/$1.cpp" -o "$WORK_DIR/$1_test"
 }
 
+mkdir "$WORK_DIR/shell"
+"${BUSYBOX:-busybox}" sh "$ROOT_DIR/tests/unit/common_test.sh" "$ROOT_DIR" "$WORK_DIR/shell"
+if command -v shellcheck >/dev/null; then
+  shellcheck -s dash -S warning -e SC1091,SC2034 "$ROOT_DIR"/module/*.sh "$ROOT_DIR"/tests/unit/*.sh
+  shellcheck -s ksh -S warning "$ROOT_DIR"/module/system/bin/{pm,service}
+fi
+
 build parcel_codec &
 codec_pid=$!
 build fd_alias
