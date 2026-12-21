@@ -1,9 +1,34 @@
 #!/system/bin/sh
-set -o "pipefail"
 PATH="/system/bin:$PATH"
-fun() { exec service.orig "$@" | sed "s/lineage/unknown/g; s/Lineage/Unknown/g; s/LINEAGE/UNKNOWN/g"; }
-[ $(id -u) -lt 10000 ] && fun
-[ "$1" = "list" ] && [ "$(getprop "ro.product.model")" = "KB2000" ] && exec cat << "EOF" || fun
+# customize.sh stores the real binary under a random name and fills it in here.
+ORIGINAL="service.orig"
+[ $(($(id -u) % 100000)) -lt 10000 ] && exec -a service "$ORIGINAL" "$@"
+
+is_hidden() {
+    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
+        profile|*lineage*|*crdroid*|*aospa*|*pixelexperience*|*omnirom*|*protonaosp*) return 0 ;;
+    esac
+    return 1
+}
+
+case "$1" in
+    list)
+        if [ "$(getprop ro.product.model)" != "KB2000" ]; then
+            set -o pipefail
+            "$ORIGINAL" "$@" | awk -F '\t' '
+                NR == 1 { next }
+                {
+                    row = tolower($2)
+                    if (row ~ /^profile:/ || row ~ /lineage|crdroid|aospa|pixelexperience|omnirom|protonaosp/) next
+                    rows[count++] = $2
+                }
+                END {
+                    print "Found " count + 0 " services:"
+                    for (i = 0; i < count; i++) print i "\t" rows[i]
+                }'
+            exit
+        fi
+        exec cat << "EOF"
 Found 392 services:
 0	AtlasService: [android.atlas.service]
 1	DockObserver: []
@@ -398,3 +423,18 @@ Found 392 services:
 390	wifiscanner: [android.net.wifi.IWifiScanner]
 391	window: [android.view.IWindowManager]
 EOF
+    ;;
+    check)
+        if is_hidden "$2"; then
+            echo "Service $2: not found"
+            exit 0
+        fi
+    ;;
+    call)
+        if [ -n "$3" ] && is_hidden "$2"; then
+            echo "service: Service $2 does not exist" >&2
+            exit 10
+        fi
+    ;;
+esac
+exec -a service "$ORIGINAL" "$@"

@@ -270,9 +270,34 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 print_msg "* Installing command wrappers." "* 命令劫持。"
 set_perm "$MODPATH/system/bin/pm" 0 2000 0755
 set_perm "$MODPATH/system/bin/service" 0 2000 0755
+
+is_elf() {
+    [ -f "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]
+}
+
+# /system/bin/service may still be a wrapper: this module's own when the old
+# rules could not be unloaded, or the one 2.x wrote.  Keeping a wrapper as the
+# "original" would make it call itself forever, so accept nothing but an ELF.
+SERVICE_BINARY=
+for candidate in "/system/bin/service" "/data/adb/modules/$MODID/system/bin/service"?* "/system/bin/service_" "/data/system/service_"; do
+    if is_elf "$candidate"; then
+        SERVICE_BINARY=$candidate
+        break
+    fi
+done
+if [ -n "$SERVICE_BINARY" ]; then
+    # A fixed name could be probed with stat().
+    SERVICE_NAME="service$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    cp "$SERVICE_BINARY" "$MODPATH/system/bin/$SERVICE_NAME"
+    set_perm "$MODPATH/system/bin/$SERVICE_NAME" 0 2000 0755
+    reset_time "$MODPATH/system/bin/$SERVICE_NAME"
+    sed -i "s/^ORIGINAL=.*/ORIGINAL=\"$SERVICE_NAME\"/" "$MODPATH/system/bin/service"
+else
+    rm -f "$MODPATH/system/bin/service"
+    print_msg "W Original service binary not found; skipping its wrapper." "W 未找到原始 service 程序，跳过其包装。"
+fi
 reset_time "$MODPATH/system/bin/pm"
-reset_time "$MODPATH/system/bin/service"
-cp -a "/system/bin/service" "$MODPATH/system/bin/service.orig"
+[ ! -f "$MODPATH/system/bin/service" ] || reset_time "$MODPATH/system/bin/service"
 
 print_msg "* Extracting Python runtime..." "* 释放Python..."
 unzip -q -o "$ZIPFILE" "python_${ARCH_SUFFIX}/*" -d "$TMPDIR"

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-set -o "pipefail"
 PATH="/system/bin:$PATH"
-[ $(id -u) -lt 10000 ] && exec cmd package "$@"
-exec cmd package "$@" | grep -iv "lineage"
+[ $(($(id -u) % 100000)) -lt 10000 ] && exec cmd package "$@"
+set -o pipefail
+cmd package "$@" | awk 'tolower($0) !~ /lineage|crdroid|aospa|pixelexperience|omnirom|protonaosp/'
