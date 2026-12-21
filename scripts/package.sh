@@ -61,7 +61,7 @@ done < <(find "$ROOT_DIR/module" -mindepth 1 -maxdepth 1 -print0)
 rm -f "$STAGE/scripts/package.sh" "$STAGE/scripts/verify_stealth.sh"
 mkdir -p "$STAGE/bin" "$STAGE/scripts" "$STAGE/zygisk"
 chmod 0755 "$STAGE/customize.sh" "$STAGE/post-fs-data.sh" "$STAGE/post-mount.sh" "$STAGE/boot-completed.sh" "$STAGE/uninstall.sh"
-chmod 0755 "$STAGE/system/bin/pm" "$STAGE/system/bin/service"
+chmod 0755 "$STAGE/system/bin/pm" "$STAGE/system/bin/service" "$STAGE/apps/cmd"
 chmod 0755 \
   "$STAGE/bin/curl_arm" "$STAGE/bin/jq_arm" "$STAGE/bin/yq_arm" \
   "$STAGE/bin/curl_arm64" "$STAGE/bin/jq_arm64" "$STAGE/bin/yq_arm64"
@@ -75,6 +75,7 @@ test -f "$STAGE/uninstall.sh"
 test -f "$STAGE/boot-completed.sh"
 test -f "$STAGE/system/bin/pm"
 test -f "$STAGE/system/bin/service"
+test -f "$STAGE/apps/cmd"
 for tool in curl jq yq; do
   test -f "$STAGE/bin/${tool}_arm"
   test -f "$STAGE/bin/${tool}_arm64"
@@ -147,6 +148,8 @@ for required in \
   docs/prop_fixed.md \
   system/bin/pm \
   system/bin/service \
+  apps/cmd \
+  apps/cmd.sha256 \
   bin/curl_arm \
   bin/jq_arm \
   bin/yq_arm \

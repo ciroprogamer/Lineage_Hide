@@ -21,7 +21,7 @@ mkdir "$WORK_DIR/shell"
 "${BUSYBOX:-busybox}" sh "$ROOT_DIR/tests/unit/common_test.sh" "$ROOT_DIR" "$WORK_DIR/shell"
 if command -v shellcheck >/dev/null; then
   shellcheck -s dash -S warning -e SC1091,SC2034 "$ROOT_DIR"/module/*.sh "$ROOT_DIR"/tests/unit/*.sh
-  shellcheck -s ksh -S warning "$ROOT_DIR"/module/system/bin/{pm,service}
+  shellcheck -s ksh -S warning "$ROOT_DIR"/module/system/bin/{pm,service} "$ROOT_DIR"/module/apps/cmd
 fi
 
 build parcel_codec parcel_codec.cpp &

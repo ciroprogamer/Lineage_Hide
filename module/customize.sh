@@ -275,6 +275,7 @@ fi
 print_msg "* Extracting module files." "* 释放模块目录。"
 extract_verified 'system/bin/pm' "$MODPATH"
 extract_verified 'system/bin/service' "$MODPATH"
+extract_verified 'apps/cmd' "$MODPATH"
 extract_verified 'zygisk/arm64-v8a.so' "$MODPATH"
 extract_verified 'zygisk/armeabi-v7a.so' "$MODPATH"
 extract_verified 'boot-completed.sh' "$MODPATH"
@@ -291,29 +292,48 @@ is_elf() {
     [ -f "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]
 }
 
-# /system/bin/service may still be a wrapper: this module's own when the old
-# rules could not be unloaded, or the one 2.x wrote.  Keeping a wrapper as the
-# "original" would make it call itself forever, so accept nothing but an ELF.
-SERVICE_BINARY=
-for candidate in "/system/bin/service" "/data/adb/modules/$MODID/system/bin/service"?* "/system/bin/service_" "/data/system/service_"; do
-    if is_elf "$candidate"; then
-        SERVICE_BINARY=$candidate
-        break
+# install_wrapper COMMAND DIR: DIR holds the wrapper; adds the real binary next
+# to it.  /system/bin/COMMAND may still be a wrapper: this module's own when the
+# old rules could not be unloaded, or the one 2.x wrote.  Keeping a wrapper as
+# the "original" would make it call itself forever, so accept only an ELF.
+install_wrapper() {
+    local COMMAND="$1" DIR="$2" CANDIDATE BINARY ORIGINAL
+    BINARY=
+    for CANDIDATE in "/system/bin/$COMMAND" "/data/adb/modules/$MODID/$DIR/$COMMAND"?* \
+        "/data/adb/modules/$MODID/system/bin/$COMMAND"?* "/system/bin/${COMMAND}_" "/data/system/${COMMAND}_"; do
+        if is_elf "$CANDIDATE"; then
+            BINARY=$CANDIDATE
+            break
+        fi
+    done
+    if [ -z "$BINARY" ]; then
+        rm -f "$MODPATH/$DIR/$COMMAND"
+        print_msg "W Original $COMMAND binary not found; skipping its wrapper." "W 未找到原始 $COMMAND 程序，跳过其包装。"
+        return
     fi
-done
-if [ -n "$SERVICE_BINARY" ]; then
     # A fixed name could be probed with stat().
-    SERVICE_NAME="service$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    cp "$SERVICE_BINARY" "$MODPATH/system/bin/$SERVICE_NAME"
-    set_perm "$MODPATH/system/bin/$SERVICE_NAME" 0 2000 0755
-    reset_time "$MODPATH/system/bin/$SERVICE_NAME"
-    sed -i "s/^ORIGINAL=.*/ORIGINAL=\"$SERVICE_NAME\"/" "$MODPATH/system/bin/service"
+    ORIGINAL="$COMMAND$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    cp "$BINARY" "$MODPATH/$DIR/$ORIGINAL"
+    sed -i "s/^ORIGINAL=.*/ORIGINAL=\"$ORIGINAL\"/" "$MODPATH/$DIR/$COMMAND"
+    set_perm "$MODPATH/$DIR/$COMMAND" 0 2000 0755
+    set_perm "$MODPATH/$DIR/$ORIGINAL" 0 2000 0755
+    reset_time "$MODPATH/$DIR/$COMMAND"
+    reset_time "$MODPATH/$DIR/$ORIGINAL"
+}
+
+if vfs_has_uid_rules; then
+    # Only apps get the wrappers (see post-mount.sh), so "cmd" can be covered
+    # too.  pm is a script that runs cmd.
+    mv "$MODPATH/system/bin/service" "$MODPATH/apps/service"
+    rm -r "$MODPATH/system"
+    cp "$MODPATH/apps/cmd" "$MODPATH/apps/dumpsys"
+    for command in cmd dumpsys service; do install_wrapper "$command" apps; done
 else
-    rm -f "$MODPATH/system/bin/service"
-    print_msg "W Original service binary not found; skipping its wrapper." "W 未找到原始 service 程序，跳过其包装。"
+    rm -r "$MODPATH/apps"
+    install_wrapper service system/bin
+    reset_time "$MODPATH/system/bin/pm"
+    print_msg "W The \"cmd\" command still shows ROM names to apps; hiding them needs NoMount with UID rules." "W 应用仍可通过 cmd 命令看到 ROM 名称；隐藏它需要支持 UID 规则的 NoMount。"
 fi
-reset_time "$MODPATH/system/bin/pm"
-[ ! -f "$MODPATH/system/bin/service" ] || reset_time "$MODPATH/system/bin/service"
 
 print_msg "* Extracting Python runtime..." "* 释放Python..."
 unzip -q -o "$ZIPFILE" "python_${ARCH_SUFFIX}/*" -d "$TMPDIR"

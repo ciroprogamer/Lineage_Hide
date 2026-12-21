@@ -2,4 +2,6 @@
 PATH="/system/bin:$PATH"
 [ $(($(id -u) % 100000)) -lt 10000 ] && exec cmd package "$@"
 set -o pipefail
-cmd package "$@" | awk 'tolower($0) !~ /lineage|crdroid|aospa|pixelexperience|omnirom|protonaosp/'
+# Apps can read this file, so the names are stored in ROT13.
+PATTERN=$(echo 'yvarntr|peqebvq|nbfcn|cvkryrkcrevrapr|bzavebz|cebgbanbfc|fgrirfbyglf|pnylkbf' | tr 'a-z' 'n-za-m')
+cmd package "$@" | awk -v pattern="$PATTERN" 'tolower($0) !~ pattern'

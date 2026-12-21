@@ -4,22 +4,22 @@ PATH="/system/bin:$PATH"
 ORIGINAL="service.orig"
 [ $(($(id -u) % 100000)) -lt 10000 ] && exec -a service "$ORIGINAL" "$@"
 
+# Apps can read this file, so the names are stored in ROT13.
+PATTERN=$(echo 'yvarntr|peqebvq|nbfcn|cvkryrkcrevrapr|bzavebz|cebgbanbfc|nqoebbg' | tr 'a-z' 'n-za-m')
+
 is_hidden() {
-    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
-        profile|*lineage*|*crdroid*|*aospa*|*pixelexperience*|*omnirom*|*protonaosp*) return 0 ;;
-    esac
-    return 1
+    [ "$1" = profile ] || echo "$1" | grep -qiE "$PATTERN"
 }
 
 case "$1" in
     list)
         if [ "$(getprop ro.product.model)" != "KB2000" ]; then
             set -o pipefail
-            "$ORIGINAL" "$@" | awk -F '\t' '
+            "$ORIGINAL" "$@" | awk -F '\t' -v pattern="$PATTERN" '
                 NR == 1 { next }
                 {
                     row = tolower($2)
-                    if (row ~ /^profile:/ || row ~ /lineage|crdroid|aospa|pixelexperience|omnirom|protonaosp/) next
+                    if (row ~ /^profile:/ || row ~ pattern) next
                     rows[count++] = $2
                 }
                 END {

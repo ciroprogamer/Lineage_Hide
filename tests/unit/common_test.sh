@@ -301,4 +301,46 @@ expect "exit status is kept" 3 $?
 wrapper pm 10123 quiet
 expect "no output is not an error" 0 $?
 
+# The wrapper for cmd and dumpsys.  The stub answers like the real command.
+cat > "$BIN/cmd.orig" <<'EOF'
+#!/bin/sh
+case "$*" in
+    -l) printf 'Currently running services:\n  activity\n  lineagehardware\n  adbroot_service\n  profile\n  profiling_service\n' ;;
+    "package list packages") printf 'package:com.a\npackage:org.lineageos.jelly\npackage:com.mtg.gms\npackage:com.ncsoft.lineage\n' ;;
+    "package list packages -f") printf 'package:/product/app/Gms/Gms.apk=com.mtg.gms\npackage:/data/app/a/base.apk=com.a\n' ;;
+    "package list features") printf 'feature:org.lineageos.android\nfeature:android.hardware.wifi\n' ;;
+    "package path "*) echo "path for $3" >&2; exit 1 ;;
+    *) echo "original $*" ;;
+esac
+EOF
+chmod +x "$BIN/cmd.orig"
+wrapper_cmd() {
+    export FAKE_UID="$1"
+    shift
+    sed -e "s#^PATH=.*#PATH=\"$BIN:\$PATH\"#" -e 's/^ORIGINAL=.*/ORIGINAL="cmd.orig"/' \
+        -e "s/^PACKAGES=\"\"/PACKAGES=\"$(printf 'org.lineageos.jelly|com.mtg.gms' | tr 'a-z' 'n-za-m')\"/" \
+        "$ROOT_DIR/module/apps/cmd" > "$WORK_DIR/$NAME"
+    "$SH" "$WORK_DIR/$NAME" "$@"
+}
+NAME=cmd
+expect "cmd: services" "$(printf 'Currently running services:\n  activity\n  profiling_service')" "$(wrapper_cmd 10123 -l)"
+expect "cmd: a user's app is listed whatever its name" "$(printf 'package:com.a\npackage:com.ncsoft.lineage')" \
+    "$(wrapper_cmd 10123 package list packages)"
+expect "cmd: packages with paths" "package:/data/app/a/base.apk=com.a" "$(wrapper_cmd 10123 package list packages -f)"
+expect "cmd: features" "feature:android.hardware.wifi" "$(wrapper_cmd 10123 package list features)"
+expect "cmd: other services" "original activity get-config" "$(wrapper_cmd 10123 activity get-config)"
+expect "cmd: arguments keep their spaces" "original activity a  b" "$(wrapper_cmd 10123 activity 'a  b')"
+expect "cmd: secondary user's system uid" 6 "$(wrapper_cmd 1001000 -l | wc -l | tr -d ' ')"
+wrapper_cmd 10123 package path org.lineageos.jelly 2> "$WORK_DIR/err"
+expect "cmd: status of a hidden package" 1 $?
+expect "cmd: errors repeat the caller's argument" "path for org.lineageos.jelly" "$(cat "$WORK_DIR/err")"
+wrapper_cmd 10123 profile 2> "$WORK_DIR/err"
+expect "cmd: hidden service" "20 cmd: Can't find service: profile" "$? $(cat "$WORK_DIR/err")"
+NAME=dumpsys
+wrapper_cmd 10123 lineagehardware 2> "$WORK_DIR/err"
+expect "dumpsys: hidden service" "0 Can't find service: lineagehardware" "$? $(cat "$WORK_DIR/err")"
+for FILE in "$ROOT_DIR/module/apps/cmd" "$ROOT_DIR/module/system/bin/service" "$ROOT_DIR/module/system/bin/pm"; do
+    grep -iE "$ROM_NAMES|adbroot" "$FILE" >/dev/null && expect "$FILE names no ROM" clean "$(grep -iE "$ROM_NAMES|adbroot" "$FILE")"
+done
+
 echo "common.sh, wrappers: ok"

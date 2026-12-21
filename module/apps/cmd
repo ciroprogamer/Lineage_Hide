@@ -1,0 +1,83 @@
+#!/system/bin/sh
+# Stands in for /system/bin/cmd and /system/bin/dumpsys in app processes only.
+# Apps can read this file, so the names are stored in ROT13.
+PATH="/system/bin:$PATH"
+# customize.sh stores the real binary under a random name and fills it in here;
+# post-mount.sh keeps the package list up to date.
+ORIGINAL="cmd"
+PACKAGES=""
+NAME=${0##*/}
+
+rot13() {
+    echo "$1" | tr 'a-zA-Z' 'n-za-mN-ZA-M'
+}
+PATTERN=$(rot13 'yvarntr|peqebvq|nbfcn|cvkryrkcrevrapr|bzavebz|cebgbanbfc|nqoebbg|frrqinhyg|pnylkbf')
+PACKAGES=$(rot13 "$PACKAGES")
+
+# System processes of secondary users.
+[ $(($(id -u) % 100000)) -lt 10000 ] && exec -a "$NAME" "$ORIGINAL" "$@"
+
+is_hidden() {
+    [ "$1" = profile ] && return 0
+    case "|$PACKAGES|" in *"|${1%%/*}|"*) return 0 ;; esac
+    # Popular games use one of the words in their package names.
+    case "$1" in *.*) return 1 ;; esac
+    echo "$1" | grep -qiE "$PATTERN"
+}
+
+# Drops lines that name the ROM and puts the caller's own argument back.
+visible() {
+    awk -v pattern="$PATTERN" -v names="$PACKAGES" -v placeholder="$1" -v argument="$2" '
+        BEGIN {
+            count = split(names, name, "|")
+            for (i = 1; i <= count; i++) hidden[name[i]] = 1
+        }
+        /^package:/ {
+            package = $1
+            sub(/^package:/, "", package)
+            sub(/^\/.*=/, "", package)
+            if (package in hidden) next
+            print
+            next
+        }
+        tolower($0) ~ pattern || $1 == "profile" { next }
+        {
+            for (i = 1; i <= count; i++) if (index($0, name[i])) next
+            if (placeholder != "" && (at = index($0, placeholder)))
+                $0 = substr($0, 1, at - 1) argument substr($0, at + length(placeholder))
+            print
+        }'
+}
+
+case "$1" in
+    -l) ;;
+    "") exec -a "$NAME" "$ORIGINAL" ;;
+    package) ;;
+    *)
+        if [ "${1#-}" = "$1" ] && is_hidden "$1"; then
+            [ "$NAME" = cmd ] || { echo "Can't find service: $1" >&2; exit 0; }
+            echo "cmd: Can't find service: $1" >&2
+            exit 20
+        fi
+        exec -a "$NAME" "$ORIGINAL" "$@"
+    ;;
+esac
+
+# Ask about a package that does not exist instead of a hidden one.
+PLACEHOLDER=
+ARGUMENT=
+COUNT=$#
+while [ "$COUNT" -gt 0 ]; do
+    VALUE=$1
+    shift
+    COUNT=$((COUNT - 1))
+    if [ "$VALUE" != "-l" ] && is_hidden "$VALUE"; then
+        ARGUMENT=$VALUE
+        PLACEHOLDER=$(echo "$VALUE" | sed 's/[^./]/z/g')
+        VALUE=$PLACEHOLDER
+    fi
+    set -- "$@" "$VALUE"
+done
+set -o pipefail
+{ "$ORIGINAL" "$@" 2>&1 >&3 3>&- | visible "$PLACEHOLDER" "$ARGUMENT" >&2; } 3>&1 |
+    visible "$PLACEHOLDER" "$ARGUMENT"
