@@ -11,6 +11,7 @@ add_library(lineage_hide SHARED
     feature_filter.cpp
     broadcast_filter.cpp
     log.cpp
+    parcel_codec.cpp
 )
 
 target_include_directories(lineage_hide PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

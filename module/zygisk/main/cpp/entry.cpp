@@ -154,8 +154,6 @@ public:
         g_enabled_for_process = true;
         if (api_) api_->setOption(zygisk::Option::FORCE_DENYLIST_UNMOUNT);
         log_attach(api_);
-        set_feature_filtering(true);
-        set_broadcast_filtering(true);
         // The Zygisk API is guaranteed to be live in preAppSpecialize.  Hook
         // the boot-class native methods here, before post-specialization API
         // calls become implementation-defined.

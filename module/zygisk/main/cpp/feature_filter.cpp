@@ -1,24 +1,8 @@
 #include "feature_filter.h"
 
-namespace {
-// Features declared by vendor/lineage/config/permissions/org.lineageos.*.xml.
-// Names are exact and case-sensitive, matching SystemConfig parsing.
-constexpr const char *kFeatures[] = {
-    "org.lineageos.livedisplay",
-    "org.lineageos.profiles",
-    "org.lineageos.hardware",
-    "org.lineageos.globalactions",
-    "org.lineageos.trust",
-    "org.lineageos.health",
-    "org.lineageos.android",
-    "org.lineageos.settings",
-    "org.lineageos.accessories",
-};
-} // namespace
-
+// Every feature declared by vendor/lineage/config/permissions uses this
+// prefix.  Matching the prefix instead of a fixed list also covers names added
+// by later releases (org.lineageos.accessories appeared in LineageOS 24).
 bool hide_feature(std::string_view feature_name) {
-    for (const char *feature : kFeatures) {
-        if (feature_name == feature) return true;
-    }
-    return false;
+    return feature_name.starts_with("org.lineageos.");
 }
